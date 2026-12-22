@@ -34,9 +34,12 @@ async function copyText(text: string): Promise<void> {
   const textarea = document.createElement("textarea");
   textarea.value = text;
   document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand("copy");
-  textarea.remove();
+  try {
+    textarea.select();
+    document.execCommand("copy");
+  } finally {
+    textarea.remove();
+  }
 }
 
 export function PromptLibrary({

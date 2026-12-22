@@ -2,14 +2,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ApiError,
+  createPlaybook,
+  createPlaybookRun,
   createPrompt,
+  deletePlaybook,
   deletePrompt,
+  listPlaybooks,
   listPrompts,
+  updatePlaybook,
   updatePrompt,
 } from "./api/client";
+import { PlaybookModal } from "./components/PlaybookModal";
+import { PlaybookRunner } from "./components/PlaybookRunner";
 import { PromptLibrary } from "./components/PromptLibrary";
 import { PromptModal } from "./components/PromptModal";
-import type { PromptCreatePayload, PromptItem } from "./types/api";
+import type {
+  PlaybookItem,
+  PlaybookPayload,
+  PlaybookRunItem,
+  PromptCreatePayload,
+  PromptItem,
+} from "./types/api";
 
 type ActiveTab = "prompts" | "playbooks";
 type ThemeMode = "dark" | "light";
@@ -31,12 +44,17 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("prompts");
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [prompts, setPrompts] = useState<PromptItem[]>([]);
+  const [playbooks, setPlaybooks] = useState<PlaybookItem[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | null>(null);
+  const [playbookResetToken, setPlaybookResetToken] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [modalOpen, setModalOpen] = useState(false);
+  const [promptModalOpen, setPromptModalOpen] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState<PromptItem | null>(null);
+  const [playbookModalOpen, setPlaybookModalOpen] = useState(false);
+  const [editingPlaybook, setEditingPlaybook] = useState<PlaybookItem | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -67,13 +85,18 @@ export function App() {
     }
   }, [theme]);
 
-  const fetchAllPrompts = useCallback(async (signal?: AbortSignal) => {
+  const fetchWorkspaceData = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const items = await listPrompts(signal);
-      setPrompts(items);
-      setSelectedPromptId((current) => current ?? items[0]?.id ?? null);
+      const [loadedPrompts, loadedPlaybooks] = await Promise.all([
+        listPrompts(signal),
+        listPlaybooks(signal),
+      ]);
+      setPrompts(loadedPrompts);
+      setPlaybooks(loadedPlaybooks);
+      setSelectedPromptId((current) => current ?? loadedPrompts[0]?.id ?? null);
+      setSelectedPlaybookId((current) => current ?? loadedPlaybooks[0]?.id ?? null);
     } catch (error) {
       // React StrictMode aborts the first dev request intentionally.
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -93,9 +116,9 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchAllPrompts(controller.signal);
+    void fetchWorkspaceData(controller.signal);
     return () => controller.abort();
-  }, [fetchAllPrompts]);
+  }, [fetchWorkspaceData]);
 
   // Global "/" shortcut jumps directly to the Prompt Library search box.
   useEffect(() => {
@@ -104,7 +127,8 @@ export function App() {
       if (
         event.key === "/" &&
         !["INPUT", "TEXTAREA", "SELECT"].includes(tag) &&
-        !modalOpen &&
+        !promptModalOpen &&
+        !playbookModalOpen &&
         activeTab === "prompts"
       ) {
         event.preventDefault();
@@ -113,22 +137,43 @@ export function App() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [modalOpen, activeTab]);
+  }, [promptModalOpen, playbookModalOpen, activeTab]);
 
-  function openCreateModal() {
+  function openCreatePromptModal() {
     setEditingPrompt(null);
-    setModalOpen(true);
+    setPromptModalOpen(true);
   }
 
-  function openEditModal(prompt: PromptItem) {
+  function openEditPromptModal(prompt: PromptItem) {
     setEditingPrompt(prompt);
-    setModalOpen(true);
+    setPromptModalOpen(true);
+  }
+
+  function openCreatePlaybookModal() {
+    if (prompts.length === 0) {
+      showToast("Create at least one prompt before building a playbook.", true);
+      return;
+    }
+    setEditingPlaybook(null);
+    setPlaybookModalOpen(true);
+  }
+
+  function openEditPlaybookModal(playbook: PlaybookItem) {
+    setEditingPlaybook(playbook);
+    setPlaybookModalOpen(true);
   }
 
   async function handleSavePrompt(payload: PromptCreatePayload, editId: string | null) {
     if (editId) {
       const updated = await updatePrompt(editId, payload);
       setPrompts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      // Keep embedded prompt titles/variables inside cached playbooks in sync.
+      try {
+        const refreshedPlaybooks = await listPlaybooks();
+        setPlaybooks(refreshedPlaybooks);
+      } catch {
+        // Non-fatal: prompt save already succeeded.
+      }
       showToast(`Updated "${updated.title}"`);
     } else {
       const created = await createPrompt(payload);
@@ -137,7 +182,7 @@ export function App() {
       setActiveTab("prompts");
       showToast(`Created "${created.title}"`);
     }
-    setModalOpen(false);
+    setPromptModalOpen(false);
   }
 
   async function handleToggleFavorite(prompt: PromptItem) {
@@ -174,34 +219,59 @@ export function App() {
     }
   }
 
-  function renderMainContent() {
-    if (activeTab === "playbooks") {
-      return (
-        <div className="workspace-single">
-          <div className="state-box">
-            <span className="tag tag-cat">COMING IN MISSION 005</span>
-            <h1 style={{ fontSize: "18px" }}>Playbook Builder &amp; Sequential Runner</h1>
-            <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-              The backend Playbooks API is live at <code>/api/v1/playbooks</code>. The interactive
-              step-by-step runner and builder UI will be wired in Mission 005.
-            </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setActiveTab("prompts")}
-            >
-              Back to Prompt Library
-            </button>
-          </div>
-        </div>
-      );
+  async function handleSavePlaybook(payload: PlaybookPayload, editId: string | null) {
+    if (editId) {
+      const updated = await updatePlaybook(editId, payload);
+      setPlaybooks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setPlaybookResetToken((token) => token + 1);
+      showToast(`Updated playbook "${updated.title}"`);
+    } else {
+      const created = await createPlaybook(payload);
+      setPlaybooks((prev) => [created, ...prev]);
+      setSelectedPlaybookId(created.id);
+      setPlaybookResetToken((token) => token + 1);
+      setActiveTab("playbooks");
+      showToast(`Created playbook "${created.title}"`);
+    }
+    setPlaybookModalOpen(false);
+  }
+
+  async function handleDeletePlaybook(playbook: PlaybookItem) {
+    if (!window.confirm(`Delete playbook "${playbook.title}"?`)) {
+      return;
     }
 
+    try {
+      await deletePlaybook(playbook.id);
+      setPlaybooks((prev) => {
+        const next = prev.filter((item) => item.id !== playbook.id);
+        setSelectedPlaybookId((current) =>
+          current === playbook.id ? (next[0]?.id ?? null) : current,
+        );
+        return next;
+      });
+      setPlaybookResetToken((token) => token + 1);
+      showToast(`Deleted playbook "${playbook.title}"`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not delete playbook.", true);
+    }
+  }
+
+  async function handleSaveRun(
+    playbookId: string,
+    stepsOutput: Record<string, string>,
+  ): Promise<PlaybookRunItem> {
+    const saved = await createPlaybookRun(playbookId, { steps_output: stepsOutput });
+    showToast("Playbook completed and saved to Run History");
+    return saved;
+  }
+
+  function renderMainContent() {
     if (isLoading) {
       return (
         <div className="workspace-single">
           <div className="panel-card" style={{ maxWidth: "680px", width: "100%" }} aria-busy="true">
-            <div className="section-label">Loading local SQLite library...</div>
+            <div className="section-label">Loading local SQLite workspace...</div>
             <div className="skeleton-line" style={{ width: "45%" }} />
             <div className="skeleton-line" style={{ width: "85%" }} />
             <div className="skeleton-line" style={{ width: "65%", height: "90px" }} />
@@ -218,11 +288,28 @@ export function App() {
               Local API Connection Failed
             </h1>
             <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>{loadError}</p>
-            <button type="button" className="btn" onClick={() => void fetchAllPrompts()}>
+            <button type="button" className="btn" onClick={() => void fetchWorkspaceData()}>
               Retry Connection
             </button>
           </div>
         </div>
+      );
+    }
+
+    if (activeTab === "playbooks") {
+      return (
+        <PlaybookRunner
+          key={`${selectedPlaybookId ?? "none"}-${playbookResetToken}`}
+          playbooks={playbooks}
+          prompts={prompts}
+          selectedPlaybookId={selectedPlaybookId}
+          onSelectPlaybook={setSelectedPlaybookId}
+          onCreatePlaybook={openCreatePlaybookModal}
+          onEditPlaybook={openEditPlaybookModal}
+          onDeletePlaybook={handleDeletePlaybook}
+          onSaveRun={handleSaveRun}
+          onNotify={showToast}
+        />
       );
     }
 
@@ -234,7 +321,7 @@ export function App() {
             <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
               {"Create your first cybersecurity prompt with {{variables}} to get started."}
             </p>
-            <button type="button" className="btn btn-primary" onClick={openCreateModal}>
+            <button type="button" className="btn btn-primary" onClick={openCreatePromptModal}>
               + Create Prompt
             </button>
           </div>
@@ -248,10 +335,10 @@ export function App() {
         selectedPromptId={selectedPromptId}
         searchInputRef={searchInputRef}
         onSelectPrompt={setSelectedPromptId}
-        onEditPrompt={openEditModal}
+        onEditPrompt={openEditPromptModal}
         onToggleFavorite={handleToggleFavorite}
         onDeletePrompt={handleDeletePrompt}
-        onCreateClick={openCreateModal}
+        onCreateClick={openCreatePromptModal}
         onNotify={showToast}
       />
     );
@@ -297,7 +384,7 @@ export function App() {
             aria-current={activeTab === "playbooks" ? "page" : undefined}
             onClick={() => setActiveTab("playbooks")}
           >
-            Playbook Runner
+            Playbook Runner <span className="badge-count">{playbooks.length}</span>
           </button>
         </nav>
 
@@ -310,7 +397,10 @@ export function App() {
           >
             {theme === "dark" ? "Light Mode" : "Dark Mode"}
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+          <button type="button" className="btn btn-sm" onClick={openCreatePlaybookModal}>
+            + New Playbook
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openCreatePromptModal}>
             + New Prompt
           </button>
         </div>
@@ -320,12 +410,22 @@ export function App() {
         {renderMainContent()}
       </main>
 
-      {modalOpen && (
+      {promptModalOpen && (
         <PromptModal
           key={editingPrompt?.id ?? "new-prompt"}
           existingPrompt={editingPrompt}
-          onClose={() => setModalOpen(false)}
+          onClose={() => setPromptModalOpen(false)}
           onSubmit={handleSavePrompt}
+        />
+      )}
+
+      {playbookModalOpen && (
+        <PlaybookModal
+          key={editingPlaybook?.id ?? "new-playbook"}
+          existingPlaybook={editingPlaybook}
+          prompts={prompts}
+          onClose={() => setPlaybookModalOpen(false)}
+          onSubmit={handleSavePlaybook}
         />
       )}
 
