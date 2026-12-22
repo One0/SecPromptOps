@@ -11,6 +11,8 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from secpromptops import __version__
+
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
 
@@ -29,7 +31,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "SecPromptOps API"
-    app_version: str = "0.0.1"
+    app_version: str = __version__
     environment: Literal["development", "testing", "production"] = "development"
 
     # Security default: bind strictly to loopback so unauthenticated local data
