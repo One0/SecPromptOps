@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "secpromptops"
-version = "0.0.1"
+version = "0.1.0"
 description = "Local-first cybersecurity prompt manager and sequential playbook runner"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12"
