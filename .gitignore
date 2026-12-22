@@ -27,6 +27,7 @@ data/
 # Frontend (prepared for Mission 004+)
 node_modules/
 dist/
+coverage/
 
 # macOS / Editors
 .DS_Store
