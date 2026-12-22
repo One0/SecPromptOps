@@ -30,9 +30,7 @@ _PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*([a-zA-Z0-9_]{1,64})\s*\}\}")
 _CLOSING_TAG_PATTERN = re.compile(r"</\s*untrusted_input", flags=re.IGNORECASE)
 
 # Small metadata placeholders read more naturally inline without XML delimiters.
-DEFAULT_SAFE_INLINE_VARS: frozenset[str] = frozenset(
-    {"language", "audience", "time_window"}
-)
+DEFAULT_SAFE_INLINE_VARS: frozenset[str] = frozenset({"language", "audience", "time_window"})
 
 
 class TemplateValidationError(ValueError):
