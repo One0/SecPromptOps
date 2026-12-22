@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -244,3 +245,41 @@ def test_deserialize_tags_handles_corrupted_json_gracefully() -> None:
     assert deserialize_tags("{broken json") == []
     assert deserialize_tags('{"not": "a list"}') == []
     assert deserialize_tags('["ok", 123, "secops"]') == ["ok", "secops"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["title", "category", "description", "template", "tags", "is_favorite"],
+)
+def test_patch_rejects_explicit_null_for_required_fields(
+    client: TestClient,
+    field: str,
+) -> None:
+    """Every required prompt field must reject an explicit JSON null on PATCH."""
+    created = _create_sample_prompt(client)
+    response = client.patch(f"/api/v1/prompts/{created['id']}", json={field: None})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_FIELD"
+
+
+def test_patch_updates_all_editable_fields(client: TestClient) -> None:
+    """Ensure partial updates persist category, description, template, tags, and favorite."""
+    created = _create_sample_prompt(client)
+    response = client.patch(
+        f"/api/v1/prompts/{created['id']}",
+        json={
+            "category": "DFIR",
+            "description": "Analyze authentication anomalies.",
+            "template": "Inspect logs:\n{{log_entry}}",
+            "tags": ["SSH", "ssh", "Logs"],
+            "is_favorite": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["category"] == "DFIR"
+    assert body["description"] == "Analyze authentication anomalies."
+    assert body["template"] == "Inspect logs:\n{{log_entry}}"
+    assert body["variables"] == ["log_entry"]
+    assert body["tags"] == ["ssh", "logs"]
+    assert body["is_favorite"] is True

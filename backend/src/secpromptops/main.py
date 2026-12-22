@@ -20,8 +20,9 @@ from secpromptops.config import Settings, configure_logging
 from secpromptops.database import Base, create_engine_for_url, create_session_factory
 from secpromptops.exceptions import DomainError
 from secpromptops.routers.health import router as health_router
+from secpromptops.routers.playbooks import router as playbooks_router
 from secpromptops.routers.prompts import router as prompts_router
-from secpromptops.seed import seed_starter_prompts
+from secpromptops.seed import seed_starter_playbooks, seed_starter_prompts
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +42,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Base.metadata.create_all(bind=fastapi_app.state.engine)
         if fastapi_app.state.settings.seed_on_startup:
             with fastapi_app.state.session_factory() as seed_session:
-                inserted = seed_starter_prompts(seed_session)
-                if inserted > 0:
-                    logger.info("Seeded %d starter cybersecurity prompts.", inserted)
+                inserted_prompts = seed_starter_prompts(seed_session)
+                inserted_playbooks = seed_starter_playbooks(seed_session)
+                if inserted_prompts > 0:
+                    logger.info("Seeded %d starter cybersecurity prompts.", inserted_prompts)
+                if inserted_playbooks > 0:
+                    logger.info("Seeded %d starter cybersecurity playbooks.", inserted_playbooks)
 
         if fastapi_app.state.settings.host == "0.0.0.0":  # noqa: S104
             logger.warning(
@@ -116,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     fastapi_app.include_router(health_router)
     fastapi_app.include_router(prompts_router)
+    fastapi_app.include_router(playbooks_router)
     return fastapi_app
 
 
