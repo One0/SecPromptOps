@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           # Personal public repositories typically do not need a paid license.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
