@@ -1,5 +1,9 @@
 import type {
   ApiErrorEnvelope,
+  PlaybookItem,
+  PlaybookPayload,
+  PlaybookRunCreatePayload,
+  PlaybookRunItem,
   PromptCreatePayload,
   PromptItem,
   PromptUpdatePayload,
@@ -92,4 +96,54 @@ export function deletePrompt(promptId: string): Promise<void> {
   return requestJson<void>(`/prompts/${encodeURIComponent(promptId)}`, {
     method: "DELETE",
   });
+}
+
+export function listPlaybooks(signal?: AbortSignal): Promise<PlaybookItem[]> {
+  return requestJson<PlaybookItem[]>("/playbooks", { signal });
+}
+
+export function createPlaybook(payload: PlaybookPayload): Promise<PlaybookItem> {
+  return requestJson<PlaybookItem>("/playbooks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updatePlaybook(
+  playbookId: string,
+  payload: PlaybookPayload,
+): Promise<PlaybookItem> {
+  return requestJson<PlaybookItem>(`/playbooks/${encodeURIComponent(playbookId)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePlaybook(playbookId: string): Promise<void> {
+  return requestJson<void>(`/playbooks/${encodeURIComponent(playbookId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function listPlaybookRuns(
+  playbookId: string,
+  signal?: AbortSignal,
+): Promise<PlaybookRunItem[]> {
+  return requestJson<PlaybookRunItem[]>(
+    `/playbooks/${encodeURIComponent(playbookId)}/runs`,
+    { signal },
+  );
+}
+
+export function createPlaybookRun(
+  playbookId: string,
+  payload: PlaybookRunCreatePayload,
+): Promise<PlaybookRunItem> {
+  return requestJson<PlaybookRunItem>(
+    `/playbooks/${encodeURIComponent(playbookId)}/runs`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }

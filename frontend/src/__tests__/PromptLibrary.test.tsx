@@ -39,6 +39,13 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function defaultFetchMock(url: string): Promise<Response> {
+  if (url.includes("/playbooks")) {
+    return Promise.resolve(jsonResponse([]));
+  }
+  return Promise.resolve(jsonResponse(SAMPLE_PROMPTS));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -49,7 +56,7 @@ afterEach(() => {
 describe("SecPromptOps App — Prompt Library", () => {
   it("loads prompts, filters categories, fills variables, and toggles hygiene wrapper", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(SAMPLE_PROMPTS)));
+    vi.stubGlobal("fetch", vi.fn(defaultFetchMock));
 
     render(<App />);
 
@@ -74,21 +81,18 @@ describe("SecPromptOps App — Prompt Library", () => {
 
   it("supports search, '/' shortcut, favorites filter, card selection, and empty filter state", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(SAMPLE_PROMPTS)));
+    vi.stubGlobal("fetch", vi.fn(defaultFetchMock));
 
     render(<App />);
     await screen.findByRole("heading", { name: "Phishing Header Extractor" });
 
-    // Clicking a sidebar card switches the active workbench prompt.
     await user.click(screen.getByRole("button", { name: /OWASP API Audit/ }));
     expect(screen.getByRole("heading", { name: "OWASP API Audit" })).toBeInTheDocument();
 
-    // Favorites filter narrows back to starred prompts.
     await user.click(screen.getByRole("button", { name: "Favorites" }));
     expect(screen.getByRole("heading", { name: "Phishing Header Extractor" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "All" }));
 
-    // Global "/" keyboard shortcut focuses the search input.
     (document.activeElement as HTMLElement | null)?.blur();
     await user.keyboard("/");
     const searchInput = screen.getByLabelText("Search prompts");
@@ -110,17 +114,15 @@ describe("SecPromptOps App — Prompt Library", () => {
   it("copies raw template and rendered prompt, including fallback and error toast", async () => {
     const user = userEvent.setup();
     const writeTextSpy = vi.spyOn(navigator.clipboard, "writeText");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(SAMPLE_PROMPTS)));
+    vi.stubGlobal("fetch", vi.fn(defaultFetchMock));
 
     render(<App />);
     await screen.findByRole("heading", { name: "Phishing Header Extractor" });
 
-    // Happy path: Clipboard API succeeds.
     await user.click(screen.getByRole("button", { name: "Copy Raw Template" }));
     expect(writeTextSpy).toHaveBeenCalledWith(SAMPLE_PROMPTS[0].template);
     expect(await screen.findByText("Raw template copied to clipboard")).toBeInTheDocument();
 
-    // Fallback path: Clipboard API rejects, document.execCommand succeeds.
     writeTextSpy.mockRejectedValueOnce(new Error("Clipboard denied"));
     const originalDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
     const execMock = vi.fn().mockReturnValue(true);
@@ -131,7 +133,6 @@ describe("SecPromptOps App — Prompt Library", () => {
       expect(execMock).toHaveBeenCalledWith("copy");
       expect(await screen.findByText("Rendered prompt copied to clipboard")).toBeInTheDocument();
 
-      // Error toast path: both Clipboard API and execCommand throw.
       writeTextSpy.mockRejectedValueOnce(new Error("Clipboard denied"));
       execMock.mockImplementationOnce(() => {
         throw new Error("execCommand unavailable");
@@ -164,7 +165,10 @@ describe("SecPromptOps App — Prompt Library", () => {
       updated_at: "2026-12-22T12:10:00",
     };
 
-    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/playbooks")) {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (init?.method === "POST") {
         return Promise.resolve(jsonResponse(created, 201));
       }
@@ -202,13 +206,22 @@ describe("SecPromptOps App — Prompt Library", () => {
       title: "Updated Header Extractor",
     };
 
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(SAMPLE_PROMPTS))
-      .mockResolvedValueOnce(
-        jsonResponse({ error: { code: "INTERNAL_ERROR", message: "Save failed." } }, 500),
-      )
-      .mockResolvedValueOnce(jsonResponse(updated));
+    let patchAttempts = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/playbooks")) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (init?.method === "PATCH") {
+        patchAttempts += 1;
+        if (patchAttempts === 1) {
+          return Promise.resolve(
+            jsonResponse({ error: { code: "INTERNAL_ERROR", message: "Save failed." } }, 500),
+          );
+        }
+        return Promise.resolve(jsonResponse(updated));
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_PROMPTS));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
@@ -217,7 +230,6 @@ describe("SecPromptOps App — Prompt Library", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("heading", { name: "Edit Cybersecurity Prompt" })).toBeInTheDocument();
 
-    // Whitespace-only title triggers client-side blank check.
     const titleInput = screen.getByLabelText("Title");
     await user.clear(titleInput);
     await user.type(titleInput, "   ");
@@ -226,19 +238,16 @@ describe("SecPromptOps App — Prompt Library", () => {
       "Title, short description, and prompt template are required.",
     );
 
-    // First valid submit fails with backend 500 -> shows error banner inside modal.
     await user.clear(titleInput);
     await user.type(titleInput, "Updated Header Extractor");
     await user.click(screen.getByRole("button", { name: "Update Prompt" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Save failed.");
 
-    // Retry succeeds and updates the displayed prompt title.
     await user.click(screen.getByRole("button", { name: "Update Prompt" }));
     expect(
       await screen.findByRole("heading", { name: "Updated Header Extractor" }),
     ).toBeInTheDocument();
 
-    // Escape closes the modal cleanly.
     await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -247,13 +256,22 @@ describe("SecPromptOps App — Prompt Library", () => {
 
   it("toggles favorite status and handles favorite update error", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(SAMPLE_PROMPTS))
-      .mockResolvedValueOnce(jsonResponse({ ...SAMPLE_PROMPTS[0], is_favorite: false }))
-      .mockResolvedValueOnce(
-        jsonResponse({ error: { code: "INTERNAL_ERROR", message: "Favorite failed." } }, 500),
-      );
+    let patchAttempts = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/playbooks")) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (init?.method === "PATCH") {
+        patchAttempts += 1;
+        if (patchAttempts === 1) {
+          return Promise.resolve(jsonResponse({ ...SAMPLE_PROMPTS[0], is_favorite: false }));
+        }
+        return Promise.resolve(
+          jsonResponse({ error: { code: "INTERNAL_ERROR", message: "Favorite failed." } }, 500),
+        );
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_PROMPTS));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
@@ -269,34 +287,41 @@ describe("SecPromptOps App — Prompt Library", () => {
   it("handles delete cancel, confirmed delete, and PROMPT_IN_USE conflict", async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, "confirm");
+    let deleteAttempts = 0;
 
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(SAMPLE_PROMPTS))
-      .mockResolvedValueOnce(
-        jsonResponse(
-          {
-            error: {
-              code: "PROMPT_IN_USE",
-              message:
-                "Cannot delete this prompt because it is referenced by one or more playbook steps.",
-            },
-          },
-          409,
-        ),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/playbooks")) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (init?.method === "DELETE") {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                error: {
+                  code: "PROMPT_IN_USE",
+                  message:
+                    "Cannot delete this prompt because it is referenced by one or more playbook steps.",
+                },
+              },
+              409,
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_PROMPTS));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
     await screen.findByRole("heading", { name: "Phishing Header Extractor" });
 
-    // Cancel confirmation -> no DELETE request issued.
     confirmSpy.mockReturnValueOnce(false);
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(deleteAttempts).toBe(0);
 
-    // Confirmed delete blocked by 409 PROMPT_IN_USE.
     confirmSpy.mockReturnValueOnce(true);
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => {
@@ -305,46 +330,57 @@ describe("SecPromptOps App — Prompt Library", () => {
       );
     });
 
-    // Confirmed delete succeeds -> switches selection to next prompt.
     confirmSpy.mockReturnValueOnce(true);
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("heading", { name: "OWASP API Audit" })).toBeInTheDocument();
   });
 
-  it("renders empty state, switches to Playbook Runner tab, and toggles theme", async () => {
+  it("renders empty prompt and playbook states, blocks playbook creation without prompts, and toggles theme", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse([])));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse([]))),
+    );
 
     render(<App />);
     expect(await screen.findByText("No prompts in your local library yet")).toBeInTheDocument();
 
-    // Theme toggle persists to DOM attribute and localStorage.
     await user.click(screen.getByRole("button", { name: "Light Mode" }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(window.localStorage.getItem("secpromptops-theme")).toBe("light");
     await user.click(screen.getByRole("button", { name: "Dark Mode" }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 
-    // Switching to Playbook Runner placeholder and back.
-    await user.click(screen.getByRole("button", { name: "Playbook Runner" }));
-    expect(
-      screen.getByRole("heading", { name: "Playbook Builder & Sequential Runner" }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to Prompt Library" }));
+    await user.click(screen.getByRole("button", { name: "+ New Playbook" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Create at least one prompt before building a playbook.",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Playbook Runner/ }));
+    expect(screen.getByRole("heading", { name: "No playbooks yet" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Prompt Library/ }));
     expect(screen.getByText("No prompts in your local library yet")).toBeInTheDocument();
   });
 
   it("renders error state and retries when API fails", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("Down", { status: 502 }))
-      .mockResolvedValueOnce(jsonResponse(SAMPLE_PROMPTS));
+    let shouldFail = true;
+    const fetchMock = vi.fn((url: string) => {
+      if (shouldFail) {
+        return Promise.resolve(new Response("Down", { status: 502 }));
+      }
+      if (url.includes("/playbooks")) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_PROMPTS));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
 
     expect(await screen.findByText("Local API Connection Failed")).toBeInTheDocument();
+    shouldFail = false;
     await user.click(screen.getByRole("button", { name: "Retry Connection" }));
     expect(
       await screen.findByRole("heading", { name: "Phishing Header Extractor" }),
