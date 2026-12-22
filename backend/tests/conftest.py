@@ -17,6 +17,7 @@ def test_app() -> FastAPI:
     settings = Settings(
         environment="testing",
         database_url="sqlite:///:memory:",
+        seed_on_startup=False,
         log_level="WARNING",
     )
     return create_app(settings)

@@ -18,7 +18,10 @@ from starlette.responses import Response
 from secpromptops import models  # noqa: F401  (registers ORM tables on Base.metadata)
 from secpromptops.config import Settings, configure_logging
 from secpromptops.database import Base, create_engine_for_url, create_session_factory
+from secpromptops.exceptions import DomainError
 from secpromptops.routers.health import router as health_router
+from secpromptops.routers.prompts import router as prompts_router
+from secpromptops.seed import seed_starter_prompts
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Create tables on startup instead of at module import time so tools
         # and tests can import this file without touching the filesystem.
         Base.metadata.create_all(bind=fastapi_app.state.engine)
+        if fastapi_app.state.settings.seed_on_startup:
+            with fastapi_app.state.session_factory() as seed_session:
+                inserted = seed_starter_prompts(seed_session)
+                if inserted > 0:
+                    logger.info("Seeded %d starter cybersecurity prompts.", inserted)
+
         if fastapi_app.state.settings.host == "0.0.0.0":  # noqa: S104
             logger.warning(
                 "Server configured with host=0.0.0.0. SecPromptOps v0.x has no "
@@ -78,6 +87,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @fastapi_app.exception_handler(DomainError)
+    async def domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
+        """Translate domain exceptions into our uniform JSON error contract."""
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
     @fastapi_app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         """Return a safe generic error payload without exposing stack traces."""
@@ -98,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     fastapi_app.include_router(health_router)
+    fastapi_app.include_router(prompts_router)
     return fastapi_app
 
 
