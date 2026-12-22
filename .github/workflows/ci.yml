@@ -26,7 +26,7 @@ jobs:
       # Tip: after the first green run, consider pinning third-party actions
       # to full 40-character verified commit SHAs for supply-chain hardening.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install uv and Python 3.13
         uses: astral-sh/setup-uv@v5
@@ -57,7 +57,7 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -91,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history lets Gitleaks inspect commits inside pull requests.
           fetch-depth: 0
