@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/secpromptops.db"
 
+    # Loads the built-in Cybersecurity Starter Pack when the DB is empty.
+    seed_on_startup: bool = True
+
     # Explicit allowlist for local Vite frontend origins (no wildcard "*").
     cors_origins: list[str] = Field(
         default_factory=lambda: [
