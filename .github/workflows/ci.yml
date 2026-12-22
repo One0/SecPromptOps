@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+# Least privilege by default: jobs only read repository contents unless a
+# specific step requires additional scope.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      # Tip: after the first green run, consider pinning third-party actions
+      # to full 40-character verified commit SHAs for supply-chain hardening.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install backend dependencies
+        run: uv sync --locked
+
+      - name: Run Ruff lint (includes Bandit S rules)
+        run: uv run ruff check .
+
+      - name: Verify Ruff formatting
+        run: uv run ruff format --check .
+
+      - name: Run strict mypy type check
+        run: uv run mypy src tests
+
+      - name: Run pytest with coverage threshold (>= 80%)
+        run: uv run pytest --cov=secpromptops --cov-report=term-missing
+
+  frontend:
+    name: Frontend (ESLint, tsc, Vitest, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies cleanly
+        run: npm ci
+
+      - name: Audit runtime dependencies only
+        # Dev-only advisories (vitest/jsdom major upgrades) are tracked
+        # separately so runtime bundles stay gated on high/critical issues.
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript type check
+        run: npm run typecheck
+
+      - name: Run Vitest with coverage thresholds (>= 80%)
+        run: npm run test:coverage
+
+      - name: Verify production build
+        run: npm run build
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          # Full history lets Gitleaks inspect commits inside pull requests.
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          # Personal public repositories typically do not need a paid license.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
